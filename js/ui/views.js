@@ -209,7 +209,7 @@
         return [c.id, c.name + (c.book === 'business' ? ' (KD)' : '') + (c.type === 'income' ? ' · Thu' : '')];
       })), 'categoryId'),
       sel('f-payer', 'Người chi', f.payer, [['', 'Mọi người chi'], ['husband', 'Chồng'], ['wife', 'Vợ']], 'payer'),
-      data.batches.length ? sel('f-batch', 'Đợt hàng', f.batchId, [['', 'Mọi đợt']].concat(data.batches.map(function (b) { return [b.id, b.name]; })), 'batchId') : null,
+      data.batches.length || data.transactions.some(domain.isPendingVn) ? sel('f-batch', 'Đợt hàng', f.batchId, [['', 'Mọi đợt'], [domain.PENDING_BATCH, 'Chờ gửi']].concat(data.batches.map(function (b) { return [b.id, b.name]; })), 'batchId') : null,
       h('div', { class: 'filter filter-q' }, search)
     ]);
 

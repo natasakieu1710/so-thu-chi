@@ -4,12 +4,13 @@
   var h = ET.dom.h, dom = ET.dom, money = ET.money, dates = ET.dates, domain = ET.domain, C = ET.components,
     calendar = ET.calendar, ledger = ET.ledger, D = ET.defaults;
 
-  var FIELDS = ['amount', 'categoryId', 'sourceId', 'fromSourceId', 'toSourceId', 'batchId', 'book', 'segment', 'payer', 'date', 'store', 'note'];
+  var FIELDS = ['productName', 'quantity', 'amount', 'categoryId', 'sourceId', 'fromSourceId', 'toSourceId', 'payer', 'date', 'store', 'note'];
 
   /**
    * @param app  ET.app
    * @param txId id để sửa, hoặc null
-   * @param o    {type, prefill: {...giao dịch}, occurrence: {templateId, period, dueDate}, hint}
+   * @param o    {type, prefill: {...giao dịch}, occurrence: {templateId, period, dueDate}, hint,
+   *              vn: {kind: 'goods'|'cost', batchId} — form Hàng VN (AC-16.2/16.3/16.6); form "+" thường chỉ ghi sổ Gia đình (AC-02.4 v2.5)}
    */
   function open(app, txId, o) {
     o = o || {};
@@ -20,6 +21,9 @@
     if (txId && !editing) { dom.toast('Giao dịch không còn tồn tại.', 'error'); return; }
     var isBillPayment = !!(editing && editing.billPayment);
     var pkItem = editing && editing.pokemonItemId ? repo.getPokemonItem(editing.pokemonItemId) : null;   // V1.1: giao dịch của món Pokemon
+    // v2.4/v2.5: 'goods' = dòng hàng (★ Mua hàng), 'cost' = dòng chi phí Hàng VN; khi sửa: khoá loại/sổ/mảng/danh mục (AC-02.4)
+    var vnMode = o.vn ? o.vn.kind : (editing && editing.book === 'business' && editing.segment === 'vn' ? (editing.categoryId === domain.VN_GOODS_CATEGORY ? 'goods' : 'cost') : null);
+    var vnBatch = editing ? (editing.batchId ? domain.index(data).batches[editing.batchId] : null) : (o.vn && o.vn.batchId ? domain.index(data).batches[o.vn.batchId] : null);
 
     function visibleSources() { return domain.sortByOrder(repo.getData().sources).filter(function (s) { return !s.isHidden; }); }
     function defaultSource(type) {
@@ -39,12 +43,16 @@
       state = { type: editing.type, amount: money.groupDigits(String(editing.amount)), date: editing.date, sourceId: editing.sourceId,
         fromSourceId: editing.fromSourceId, toSourceId: editing.toSourceId, categoryId: editing.categoryId, book: editing.book || 'family',
         segment: editing.segment, payer: editing.payer || defaultPayer(editing.sourceId), rakutenMarket: !!editing.rakutenMarket,
-        batchId: editing.batchId, store: editing.store, note: editing.note };
+        batchId: editing.batchId, store: editing.store, note: editing.note, productName: editing.productName || '', quantity: editing.quantity == null ? '' : String(editing.quantity) };
     } else {
       var t0 = o.type || 'expense';
       var s0 = defaultSource(t0);
       state = { type: t0, amount: '', date: dates.today(), sourceId: s0, fromSourceId: null, toSourceId: null, categoryId: null, book: 'family',
-        segment: null, payer: defaultPayer(s0), rakutenMarket: false, batchId: null, store: '', note: '' };
+        segment: null, payer: defaultPayer(s0), rakutenMarket: false, batchId: null, store: '', note: '', productName: '', quantity: '' };
+      if (vnMode) {
+        Object.assign(state, { type: 'expense', book: 'business', segment: 'vn', categoryId: vnMode === 'goods' ? domain.VN_GOODS_CATEGORY : null, quantity: vnMode === 'goods' ? '1' : '' });
+        if (state.sourceId && ix.sources[state.sourceId] && ix.sources[state.sourceId].isHidden) state.sourceId = defaultSource('expense');
+      }
       if (o.prefill) {
         Object.keys(o.prefill).forEach(function (k) { if (o.prefill[k] !== undefined) state[k] = o.prefill[k]; });
         if (typeof state.amount === 'number') state.amount = money.groupDigits(String(state.amount));
@@ -106,6 +114,7 @@
       return domain.sortByOrder(repo.getData().categories).filter(function (c) {
         if (c.type !== state.type || c.book !== state.book || (c.segment || null) !== (state.book === 'business' ? state.segment : null)) return false;
         if (c.isHidden && c.id !== (editing && editing.categoryId)) return false;
+        if (vnMode === 'cost' && !editing && c.id === domain.VN_GOODS_CATEGORY) return false;   // "+ Thêm chi phí": không có Mua hàng
         var src = ix.sources[state.sourceId];
         if (state.type === 'income' && src && src.kind === 'card') return c.id === D.REFUND_CATEGORY;   // AC-03.2
         return true;
@@ -158,7 +167,7 @@
         var notCard = function (s) { return s.kind !== 'card'; };
         if (!isBillPayment) {
           nodes.push(h('div', { class: 'chips chips-quick', testid: 'transfer-quick' }, [
-            ['Rút ATM', 'src-yucho-h', 'src-cash'], ['Nạp PayPay', 'src-smbc', 'src-paypay'], ['Chuyển tiết kiệm', 'src-yucho-h', 'src-yucho-w']
+            ['Rút ATM', 'src-yucho-h', 'src-cash'], ['Nạp PayPay', 'src-smbc', 'src-paypay'], ['Chuyển tiết kiệm / 児童手当 cho vợ', 'src-yucho-h', 'src-yucho-w']
           ].filter(function (q) { return ix.sources[q[1]] && ix.sources[q[2]]; }).map(function (q) {
             return h('button', { type: 'button', class: 'chip chip-ghost', testid: 'quick-' + q[2], onclick: function () { state.fromSourceId = q[1]; state.toSourceId = q[2]; renderSources(); } }, q[0]);
           })));
@@ -236,48 +245,41 @@
         function (v) { state.payer = v; renderMeta(); var b = document.querySelector('[data-testid="payer-' + v + '"]'); if (b) b.focus(); }, 'tx-payer');
       payer.id = 'tx-payer';
       fields.payer = { setError: function (m) { pe.textContent = m || ''; }, control: payer };
-      nodes.push(h('div', { class: 'field field-inline' }, [h('span', { class: 'label' }, 'Người chi'), payer, pe]));
-      var src = ix.sources[state.sourceId];
-      var cardIncome = state.type === 'income' && src && src.kind === 'card';
-      // BUG-103: Thu + Kinh doanh chỉ có mảng Hàng VN (không có danh mục Thu) → lưới trống + giải thích, không lưu được
-      if (!cardIncome) {
-        var bookItems = [{ value: 'family', label: 'Gia đình', testid: 'book-family' }, { value: 'business', label: 'Kinh doanh', testid: 'book-business' }];
-        var book = C.chipGroup('Sổ', bookItems, state.book, function (v) {
-          state.book = v;
-          if (v === 'business') { state.segment = 'vn'; }
-          else { state.segment = null; state.batchId = null; }
-          state.categoryId = null; renderMeta(); renderCats();
-          var b = document.querySelector('[data-testid="book-' + v + '"]'); if (b) b.focus();
-        }, 'tx-book');
-        var be = h('div', { class: 'error-text', id: 'err-tx-book', testid: 'error-book', 'aria-live': 'polite' });
-        fields.book = { setError: function (m) { be.textContent = m || ''; }, control: book };
-        nodes.push(h('div', { class: 'field field-inline' }, [h('span', { class: 'label' }, 'Sổ'), book, be]));
-        if (state.book === 'business') {
-          nodes.push(h('div', { class: 'field field-inline' }, [h('span', { class: 'label' }, 'Mảng'),
-            h('div', { class: 'chips' }, [
-              h('button', { type: 'button', class: 'chip selected', 'aria-pressed': 'true', disabled: state.type === 'income', testid: 'segment-vn' }, 'Hàng VN'),
-              h('button', { type: 'button', class: 'chip', disabled: true, title: 'Món Pokemon nhập ở Kinh doanh → Pokemon', testid: 'segment-pokemon' }, 'Pokemon')
-            ])]));
-          if (state.type === 'income') nodes.push(h('p', { class: 'hint warn-text' }, 'Sổ Kinh doanh – Hàng VN không có giao dịch Thu (tiền khách trả nhập khi chốt đợt).'));
-          if (state.segment === 'vn' && state.type !== 'income') nodes.push(batchField());
-        }
-      }
+      nodes.push(h('div', { class: 'field field-inline' }, [h('span', { class: 'label' }, vnMode === 'goods' ? 'Người mua' : 'Người chi'), payer, pe]));
+      // v2.5 (AC-02.4): không còn ô Sổ/Mảng/Đợt; giao dịch Hàng VN hiện đợt dạng chỉ đọc
+      if (vnBatch) nodes.push(h('p', { class: 'hint', testid: 'tx-batch-label' }, 'Thuộc đợt: ' + vnBatch.name));
+      else if (vnMode && editing) nodes.push(h('p', { class: 'hint', testid: 'tx-batch-label' }, 'Hàng chờ gửi (chưa thuộc đợt)'));
       metaSlot.replaceChildren.apply(metaSlot, nodes);
     }
-    function batchField() {
-      var batches = repo.getData().batches.filter(function (b) { return b.status !== 'closed' || b.id === (editing && editing.batchId); })
-        .sort(function (a, b) { return a.createdAt < b.createdAt ? 1 : -1; });
-      if (!state.batchId) { var col = batches.filter(function (b) { return b.status === 'collecting'; })[0]; if (col) state.batchId = col.id; }
-      var sel = h('select', { id: 'tx-batch', class: 'input', testid: 'tx-batch', onchange: function (e) { state.batchId = e.target.value || null; } },
-        [h('option', { value: '' }, '— Chọn đợt —')].concat(batches.map(function (b) {
-          return h('option', { value: b.id, selected: b.id === state.batchId }, b.name + ' (' + domain.BATCH_LABEL[b.status] + ')');
-        })));
-      var f = C.field('Đợt hàng', sel, { testid: 'error-batchId' });
-      fields.batchId = f;
-      f.root.appendChild(h('button', { type: 'button', class: 'btn btn-sm', testid: 'tx-new-batch', onclick: function () {
-        ET.business.openBatchForm(app, null, function (b) { state.batchId = b.id; renderMeta(); });
-      } }, '+ Tạo đợt mới'));
-      return f.root;
+
+    // ---------- Tên sản phẩm, số lượng (dòng hàng Hàng VN, BR-65) ----------
+    var goodsSlot = h('div'), productInput = null, qtyInput = null;
+    if (vnMode === 'goods') {
+      var plist = h('datalist', { id: 'product-suggest' });
+      productInput = h('input', { id: 'tx-product', class: 'input', type: 'text', maxlength: 80, value: state.productName, list: 'product-suggest', autocomplete: 'off', testid: 'tx-product-input',
+        oninput: function (e) {
+          if (domain.textLength(e.target.value) > domain.LIMITS.product) e.target.value = domain.truncate(domain.nfc(e.target.value), domain.LIMITS.product);
+          state.productName = e.target.value; fields.productName.setError(null); suggestProducts();
+        } });
+      var suggestProducts = function () {
+        var q = domain.foldText(productInput.value.trim()), seen = Object.create(null), out = [];
+        domain.sortTransactions(repo.getData().transactions).some(function (t) {
+          if (!t.productName) return false;
+          var k = domain.foldText(t.productName);
+          if (seen[k] || (q && k.indexOf(q) !== 0) || k === q) return false;
+          seen[k] = 1; out.push(t.productName); return out.length >= 5;
+        });
+        plist.replaceChildren.apply(plist, out.map(function (x) { return h('option', { value: x }); }));
+      };
+      qtyInput = h('input', { id: 'tx-qty', class: 'input num input-qty', type: 'text', inputmode: 'numeric', maxlength: 4, value: state.quantity, autocomplete: 'off', testid: 'tx-qty-input',
+        oninput: function (e) { var v = e.target.value.replace(/[^0-9]/g, ''); if (v !== e.target.value) e.target.value = v; state.quantity = v; fields.quantity.setError(null); } });
+      fields.productName = C.field('Tên sản phẩm', productInput, { testid: 'error-productName' });
+      fields.productName.root.appendChild(plist);
+      fields.quantity = C.field('Số lượng', qtyInput, { testid: 'error-quantity' });
+      goodsSlot.replaceChildren(fields.productName.root, fields.quantity.root);
+      suggestProducts();
+      fields.amount.root.querySelector('label').textContent = 'Giá mua (tổng tiền của dòng)';
+      if (!editing) { amountInput.removeAttribute('data-autofocus'); productInput.setAttribute('data-autofocus', 'true'); }
     }
 
     // ---------- Cửa hàng, ghi chú ----------
@@ -323,7 +325,8 @@
       hintBox, pkItem ? h('div', { class: 'notice', testid: 'tx-pokemon-lock' }, ['Giao dịch của món Pokemon "' + pkItem.name + '" (' + domain.PK_LABEL[pkItem.status] + '). Sửa được số tiền, ngày, nguồn, ghi chú; không đổi loại/sổ/danh mục. Muốn bỏ giao dịch thì dùng Huỷ bán / Huỷ đã về / Xoá món ở ',
         h('button', { type: 'button', class: 'link', testid: 'tx-open-pokemon', onclick: function () { m.close(); app.state.businessTab = 'pokemon'; app.state.pokemonTab = pkItem.status; app.go('business'); } }, 'Kinh doanh → Pokemon'), '.']) : null,
       pkItem ? h('fieldset', { class: 'locked', disabled: true }, [typeSlot, catSlot]) : null,   // BR-64
-      pkItem ? null : typeSlot, fields.amount.root, pkItem ? null : catSlot, srcSlot,
+      vnMode && editing ? h('fieldset', { class: 'locked', disabled: true, testid: 'tx-vn-lock' }, [catSlot]) : null,   // AC-02.4: không đổi loại/danh mục
+      pkItem || vnMode ? null : typeSlot, goodsSlot, fields.amount.root, pkItem || (vnMode && editing) || vnMode === 'goods' ? null : catSlot, srcSlot,
       pkItem ? h('fieldset', { class: 'locked', disabled: true }, [metaSlot]) : metaSlot, fields.date.root, storeSlot, details, formErr,
       h('div', { class: 'form-footer' }, h('div', { class: 'form-actions' }, [deleteBtn, cancelBtn, saveBtn]))
     ]);
@@ -338,11 +341,12 @@
       if (state.type === 'transfer') { i.fromSourceId = state.fromSourceId; i.toSourceId = state.toSourceId; }
       else {
         i.sourceId = state.sourceId; i.categoryId = state.categoryId; i.book = state.book; i.segment = state.book === 'business' ? state.segment : null;
-        i.payer = state.payer; i.rakutenMarket = state.rakutenMarket; i.batchId = state.book === 'business' && state.segment === 'vn' ? state.batchId : null;
+        i.payer = state.payer; i.rakutenMarket = state.rakutenMarket;
+        if (vnMode === 'goods') { i.productName = productInput.value; i.quantity = qtyInput.value; }
       }
       return i;
     }
-    function isDirty() { state.amount = amountInput.value; state.store = storeInput.value; state.note = noteInput.value; return JSON.stringify(state) !== initial; }
+    function isDirty() { if (productInput) { state.productName = productInput.value; state.quantity = qtyInput.value; } state.amount = amountInput.value; state.store = storeInput.value; state.note = noteInput.value; return JSON.stringify(state) !== initial; }
 
     function showErrors(errors) {
       FIELDS.forEach(function (f) { if (fields[f]) fields[f].setError(errors[f]); });
@@ -371,8 +375,8 @@
           !!input.rakutenMarket !== !!editing.rakutenMarket || input.type !== editing.type;
         if (pay && changed) w.push('Giao dịch này thuộc hoá đơn đã trả ngày ' + dates.formatShort(pay.date) + '. Sửa sẽ làm hoá đơn lệch với số đã trả.');
       }
-      var b = editing && editing.batchId ? domain.index(d).batches[editing.batchId] : null;
-      if (b && b.status === 'closed') w.push('Đợt "' + b.name + '" đã chốt, lãi của đợt sẽ thay đổi.');
+      var b = vnBatch ? domain.index(d).batches[vnBatch.id] : null;
+      if (b && b.status === 'closed') w.push("Đợt '" + b.name + "' đã chốt, lãi của đợt sẽ thay đổi.");
       return w;
     }
 
@@ -389,11 +393,12 @@
         okLabel: 'Vẫn lưu', testid: 'confirm-warn' }) : Promise.resolve(true);
       go.then(function (ok) {
         if (!ok) { saving = false; saveBtn.disabled = false; return; }
-        var r = editing ? repo.updateTransaction(editing.id, input) : repo.addTransaction(input, { occurrence: o.occurrence });
+        var r = editing ? repo.updateTransaction(editing.id, input) : repo.addTransaction(input, { occurrence: o.occurrence, batchId: o.vn && o.vn.batchId });
         if (!r.ok) { saving = false; saveBtn.disabled = false; showErrors(r.errors); return; }
         modal.close();
         var t = r.value;
-        dom.toast(editing ? 'Đã cập nhật' : t.type === 'expense' ? 'Đã thêm khoản chi ' + money.formatYen(t.amount)
+        if (o.onSaved) o.onSaved(t);
+        dom.toast(editing ? 'Đã cập nhật' : vnMode === 'goods' ? 'Đã thêm hàng: ' + t.productName + ' × ' + t.quantity : t.type === 'expense' ? 'Đã thêm khoản chi ' + money.formatYen(t.amount)
           : t.type === 'income' ? 'Đã thêm khoản thu ' + money.formatYen(t.amount) : 'Đã thêm chuyển tiền ' + money.formatYen(t.amount));
       });
     }
@@ -406,7 +411,7 @@
       if (tx.billPayment) notes.push('Hoá đơn ' + dates.formatDate(tx.billPayment.dueDate) + ' sẽ trở về "Chưa trả".');
       if (tx.occurrenceId) notes.push('Lần nhắc khoản cố định sẽ trở lại "Chờ xác nhận".');
       var b = tx.batchId ? domain.index(repo.getData()).batches[tx.batchId] : null;
-      if (b && b.status === 'closed') notes.push('Đợt "' + b.name + '" đã chốt, lãi của đợt sẽ thay đổi.');
+      if (b && b.status === 'closed') notes.push("Đợt '" + b.name + "' đã chốt, lãi của đợt sẽ thay đổi.");
       var msg = h('div', null, [
         h('p', { class: 'confirm-msg' }, 'Xoá giao dịch này? Thao tác không thể hoàn tác.'),
         h('div', { class: 'confirm-detail', testid: 'delete-detail' }, [C.catIcon(d.cat),
@@ -423,7 +428,7 @@
     function confirmDiscard() {
       return dom.confirmDialog({ title: 'Bỏ thay đổi?', message: 'Dữ liệu bạn vừa nhập sẽ không được lưu.', okLabel: 'Bỏ thay đổi', cancelLabel: 'Tiếp tục nhập', danger: true, testid: 'confirm-discard' });
     }
-    var m = dom.openModal({ title: editing ? 'Sửa giao dịch' : (o.occurrence ? 'Xác nhận khoản cố định' : 'Thêm giao dịch'), content: form, testid: 'tx-modal', className: 'modal-sheet',
+    var m = dom.openModal({ title: editing ? 'Sửa giao dịch' : vnMode === 'goods' ? 'Thêm hàng' : vnMode === 'cost' ? 'Thêm chi phí Hàng VN' : (o.occurrence ? 'Xác nhận khoản cố định' : 'Thêm giao dịch'), content: form, testid: 'tx-modal', className: 'modal-sheet',
       onRequestClose: function () { return isDirty() ? confirmDiscard() : true; } });
     modal = { close: m.close, requestClose: function () { if (!isDirty()) { m.close(); return; } confirmDiscard().then(function (ok) { if (ok) m.close(); }); } };
     renderAll(); suggestStores();

@@ -4,7 +4,9 @@
   'use strict';
   var money = ET.money, dates = ET.dates, billing = ET.billing, D = ET.defaults;
 
-  var LIMITS = { note: 200, store: 50, name: 30, batch: 40, template: 40, pokemon: 60, icon: 16 };
+  var LIMITS = { note: 200, store: 50, name: 30, batch: 40, template: 40, pokemon: 60, product: 60, icon: 16 };
+  var MAX_QTY = 9999;
+  var VN_GOODS_CATEGORY = 'cat-vn-purchase';   // BR-65: dòng hàng
   var TYPES = ['expense', 'income', 'transfer'];
   var TYPE_LABEL = { expense: 'Chi', income: 'Thu', transfer: 'Chuyển' };
   var PAYERS = ['husband', 'wife'];
@@ -12,8 +14,8 @@
   var KINDS = ['bank', 'cash', 'ewallet', 'card', 'investment', 'other'];
   var KIND_LABEL = { bank: 'Ngân hàng', cash: 'Tiền mặt', ewallet: 'Ví điện tử', card: 'Thẻ credit', investment: 'Đầu tư', other: 'Khác' };
   var FREQS = ['monthly', 'bimonthly', 'even_months'];
-  var BATCH_STATUS = ['collecting', 'shipped', 'closed'];
-  var BATCH_LABEL = { collecting: 'Đang gom', shipped: 'Đã gửi', closed: 'Đã chốt' };
+  var BATCH_STATUS = ['shipped', 'closed'];                       // BR-55 (v2.4): bỏ collecting
+  var BATCH_LABEL = { shipped: 'Đã gửi', closed: 'Đã chốt' };
   var PK_KINDS = ['lottery', 'purchase'];
   var PK_STATUS = ['awaiting_result', 'lost', 'awaiting_delivery', 'in_stock', 'sold'];
   var PK_KIND_LABEL = { lottery: '抽選', purchase: 'Mua hàng' };
@@ -72,7 +74,7 @@
 
   // ---------- Giao dịch ----------
   var TX_FIELDS = ['id', 'type', 'amount', 'date', 'sourceId', 'fromSourceId', 'toSourceId', 'categoryId', 'book', 'segment', 'payer',
-    'rakutenMarket', 'dueDate', 'batchId', 'store', 'note', 'occurrenceId', 'billPayment', 'pokemonItemId', 'createdAt', 'updatedAt'];
+    'rakutenMarket', 'dueDate', 'batchId', 'productName', 'quantity', 'store', 'note', 'occurrenceId', 'billPayment', 'pokemonItemId', 'createdAt', 'updatedAt'];
 
   /**
    * Kiểm tra + chuẩn hoá giao dịch. input có thể chứa amount dạng chuỗi (form).
@@ -85,7 +87,7 @@
     var mode = opts.mode || 'form', orig = opts.original || null, imp = mode === 'import';
     var e = {};
     var v = { type: input.type, amount: null, date: input.date, sourceId: null, fromSourceId: null, toSourceId: null, categoryId: null,
-      book: null, segment: null, payer: null, rakutenMarket: false, dueDate: null, batchId: null,
+      book: null, segment: null, payer: null, rakutenMarket: false, dueDate: null, batchId: null, productName: '', quantity: null,
       store: cleanText(input.store), note: cleanText(input.note), occurrenceId: input.occurrenceId || null,
       billPayment: null, pokemonItemId: input.pokemonItemId || null };
 
@@ -126,6 +128,7 @@
       }
       if (from && to && input.fromSourceId === input.toSourceId) e.toSourceId = 'Nguồn và đích phải khác nhau';
       v.occurrenceId = null;
+      if (imp && input.batchId) e.batchId = 'Chỉ giao dịch Chi Hàng VN mới có đợt';   // BR-13/BR-15
     } else {
       var src = usable(input.sourceId, 'sourceId', orig && orig.sourceId);
       v.sourceId = input.sourceId || null;
@@ -149,12 +152,22 @@
       var canSpecial = !!(g2 && g2.specialClosingDay != null);
       v.rakutenMarket = canSpecial ? !!input.rakutenMarket : false;
       if (imp && input.rakutenMarket && !canSpecial) e.rakutenMarket = 'Cờ 楽天市場 chỉ dùng cho thẻ Rakuten';
-      if (v.book === 'business' && v.segment === 'vn') {
-        var b = ix.batches[input.batchId];
-        if (!input.batchId || !b) e.batchId = 'Vui lòng chọn đợt hàng';
-        else if (!imp && b.status === 'closed' && (!orig || orig.batchId !== b.id)) e.batchId = 'Đợt đã chốt, chọn đợt Đang gom hoặc Đã gửi';
+      var isVn = v.book === 'business' && v.segment === 'vn' && input.type === 'expense';
+      if (isVn) {                                                 // BR-15 (v2.4): batchId tuỳ chọn, null = chờ gửi
+        if (input.batchId && !ix.batches[input.batchId]) e.batchId = 'Đợt hàng không tồn tại';
         v.batchId = input.batchId || null;
-      } else if (input.batchId && imp) e.batchId = 'Chỉ giao dịch Hàng VN mới có đợt';
+      } else if (input.batchId && imp) e.batchId = 'Chỉ giao dịch Chi Hàng VN mới có đợt';
+      if (isVn && input.categoryId === VN_GOODS_CATEGORY) {        // BR-65: dòng hàng
+        var pn = cleanName(input.productName == null ? '' : input.productName);
+        if (typeof (input.productName == null ? '' : input.productName) !== 'string') e.productName = 'Tên sản phẩm không hợp lệ';
+        else if (!imp && !textLength(pn)) e.productName = 'Vui lòng nhập tên sản phẩm';
+        else if (textLength(pn) > LIMITS.product) e.productName = 'Tên sản phẩm tối đa ' + LIMITS.product + ' ký tự';
+        v.productName = pn;
+        var q = imp && typeof input.quantity !== 'number' ? null : parseQuantity(input.quantity);   // §8.6: integer
+        if (q == null) e.quantity = 'Số lượng phải từ 1 đến 9,999'; else v.quantity = q;
+      } else if (imp && ((input.productName != null && input.productName !== '') || input.quantity != null)) {
+        e.productName = 'Chỉ dòng "Mua hàng" của Hàng VN mới có tên sản phẩm/số lượng';
+      }
       if (src && src.kind === 'card' && !e.date && !e.sourceId) {
         if (imp) {
           if (!dates.isValidISODate(input.dueDate)) e.dueDate = 'Thiếu ngày trừ tiền thẻ'; else v.dueDate = input.dueDate;
@@ -206,6 +219,14 @@
     if (!/^#[0-9A-Fa-f]{6}$/.test(String(input.color || ''))) e.color = 'Vui lòng chọn màu';
     return e;
   }
+
+  /** Số lượng BR-65: số nguyên 1…9,999 (chuỗi chỉ gồm chữ số hoặc số). null nếu sai. */
+  function parseQuantity(x) {
+    var n = typeof x === 'number' ? x : (/^[0-9]{1,4}$/.test(String(x == null ? '' : x).trim()) ? Number(String(x).trim()) : NaN);
+    return Number.isInteger(n) && n >= 1 && n <= MAX_QTY ? n : null;
+  }
+  /** Khoá gộp tên sản phẩm (BR-66 = cách so sánh BR-62). */
+  function productKey(name) { return nameKey(cleanName(name || '')); }
 
   function validateBatchName(name, batches, selfId) {
     var n = cleanName(name), len = textLength(n);
@@ -358,6 +379,9 @@
   function sortTransactions(list) { return list.slice().sort(compareTx); }
   function sortByOrder(list) { return list.slice().sort(function (a, b) { return a.order - b.order || (a.id < b.id ? -1 : 1); }); }
 
+  var PENDING_BATCH = '__pending';
+  /** Hàng chờ gửi (AC-16.3): Chi Hàng VN chưa thuộc đợt nào. */
+  function isPendingVn(t) { return t.type === 'expense' && t.book === 'business' && t.segment === 'vn' && !t.batchId; }
   /** Lọc lịch sử (AC-06.3). f: {month, type, book, sourceId, categoryId, payer, batchId, q} */
   function filterTransactions(list, f) {
     var q = f.q ? foldText(String(f.q).trim()) : '';
@@ -368,8 +392,9 @@
       if (f.sourceId && t.sourceId !== f.sourceId && t.fromSourceId !== f.sourceId && t.toSourceId !== f.sourceId) return false;
       if (f.categoryId && t.categoryId !== f.categoryId) return false;
       if (f.payer && t.payer !== f.payer) return false;
-      if (f.batchId && t.batchId !== f.batchId) return false;
-      if (q && foldText(t.store + ' ' + t.note).indexOf(q) < 0) return false;
+      if (f.batchId === PENDING_BATCH) { if (!isPendingVn(t)) return false; }      // AC-06.3: "Chờ gửi"
+      else if (f.batchId && t.batchId !== f.batchId) return false;
+      if (q && foldText(t.store + ' ' + t.note + ' ' + (t.productName || '')).indexOf(q) < 0) return false;
       return true;
     });
   }
@@ -420,6 +445,8 @@
           .forEach(function (k) { if (t[k] === undefined) t[k] = null; });
         if (t.store === undefined) t.store = '';
         if (t.note === undefined) t.note = '';
+        if (t.productName === undefined) t.productName = '';            // v2.4 (D-56): thiếu = "" / null
+        if (t.quantity === undefined) t.quantity = null;
         t.rakutenMarket = !!t.rakutenMarket;
         return t;
       }),
@@ -432,6 +459,26 @@
         return p;
       })
     };
+  }
+
+  /** BR-67 (v2.5): chuyển dữ liệu bản ≤ v2.3 sang luồng Hàng VN mới, trên bản sao, trước validateDataset.
+   *  Tất định, chạy lại vô hại. @returns {{data, movedBatches: string[]}} (tên các đợt Đang gom đã bỏ). */
+  function migrateDataset(d) {
+    if (!d || typeof d !== 'object' || Array.isArray(d) || !Array.isArray(d.transactions) || !Array.isArray(d.batches)) return { data: d, movedBatches: [] };
+    var c = clone(d), gone = {}, moved = [];
+    c.batches = c.batches.filter(function (b) {
+      if (!b || b.status !== 'collecting') return true;
+      gone[b.id] = true; moved.push(String(b.name == null ? '' : b.name)); return false;
+    });
+    c.transactions.forEach(function (t) {
+      if (!t || typeof t !== 'object') return;
+      if (t.productName === undefined) t.productName = '';
+      if (t.quantity === undefined) t.quantity = null;
+      var vnExp = t.type === 'expense' && t.book === 'business' && t.segment === 'vn';
+      if (vnExp && t.categoryId === VN_GOODS_CATEGORY && t.quantity === null) t.quantity = 1;
+      if (vnExp && t.batchId != null && gone[t.batchId]) t.batchId = null;   // D-63: chỉ Chi Hàng VN; giao dịch khác giữ batchId → BR-60 báo lỗi
+    });
+    return { data: c, movedBatches: moved };
   }
 
   /** Kiểm tra toàn bộ (BR-60). @returns string[] lỗi (rỗng = hợp lệ). */
@@ -527,14 +574,14 @@
       uniq(b.id, L);
       if (!textLength(cleanName(b.name)) || textLength(cleanName(b.name)) > LIMITS.batch) err(L + ': tên không hợp lệ');
       if (BATCH_STATUS.indexOf(b.status) < 0) err(L + ': trạng thái không hợp lệ');
-      if (b.shipDate != null && !dates.isValidISODate(b.shipDate)) err(L + ': ngày gửi không hợp lệ');
-      if (b.status !== 'collecting' && !b.shipDate) err(L + ': thiếu ngày gửi');
+      if (!dates.isValidISODate(b.shipDate)) err(L + ': thiếu hoặc sai ngày gửi');
       if (b.status === 'closed' && !b.closing) err(L + ': thiếu số liệu chốt');
       if (b.closing) {
         var r = validateBatchClosing(b.closing, { mode: 'import' });
         if (!r.ok) err(L + ': số liệu chốt không hợp lệ');
       }
-      if (b.note != null && typeof b.note !== 'string') err(L + ': ghi chú không hợp lệ');
+      if (b.note != null && (typeof b.note !== 'string' || textLength(b.note) > LIMITS.note)) err(L + ': ghi chú không hợp lệ');
+      if (validateBatchName(b.name, d.batches.slice(0, k), b.id)) err(L + ': tên đợt trùng');   // §8.9, D-62
     });
     var bills = Object.create(null);
     d.transactions.forEach(function (t, k) {
@@ -621,7 +668,7 @@
 
   ET.domain = {
     LIMITS: LIMITS, TYPES: TYPES, TYPE_LABEL: TYPE_LABEL, PAYERS: PAYERS, PAYER_LABEL: PAYER_LABEL, KINDS: KINDS, KIND_LABEL: KIND_LABEL,
-    FREQS: FREQS, BATCH_STATUS: BATCH_STATUS, BATCH_LABEL: BATCH_LABEL, PK_KINDS: PK_KINDS, PK_STATUS: PK_STATUS, PK_KIND_LABEL: PK_KIND_LABEL, PK_LABEL: PK_LABEL, PK_FIELDS: PICK.pokemon,
+    FREQS: FREQS, MAX_QTY: MAX_QTY, VN_GOODS_CATEGORY: VN_GOODS_CATEGORY, PENDING_BATCH: PENDING_BATCH, isPendingVn: isPendingVn, parseQuantity: parseQuantity, productKey: productKey, BATCH_STATUS: BATCH_STATUS, BATCH_LABEL: BATCH_LABEL, PK_KINDS: PK_KINDS, PK_STATUS: PK_STATUS, PK_KIND_LABEL: PK_KIND_LABEL, PK_LABEL: PK_LABEL, PK_FIELDS: PICK.pokemon,
     nfc: nfc, textLength: textLength, truncate: truncate, cleanText: cleanText, cleanName: cleanName, nameKey: nameKey, foldText: foldText,
     matchesConfirmWord: matchesConfirmWord, looksLikeCardNumber: looksLikeCardNumber, isIso: isIso,
     mapBy: mapBy, index: index, isCardSource: isCardSource, groupOfSource: groupOfSource, needsDueDate: needsDueDate,
@@ -629,6 +676,6 @@
     validateTransaction: validateTransaction, validateSourceName: validateSourceName, validateCardOpening: validateCardOpening,
     validateCategoryInput: validateCategoryInput, validateBatchName: validateBatchName, validateBatchClosing: validateBatchClosing,
     validateTemplate: validateTemplate, validatePokemonItem: validatePokemonItem, validatePokemonSale: validatePokemonSale, compareTx: compareTx, sortTransactions: sortTransactions, sortByOrder: sortByOrder,
-    filterTransactions: filterTransactions, groupByDate: groupByDate, normalizeDataset: normalizeDataset, validateDataset: validateDataset, clone: clone
+    filterTransactions: filterTransactions, groupByDate: groupByDate, normalizeDataset: normalizeDataset, migrateDataset: migrateDataset, validateDataset: validateDataset, clone: clone
   };
 })(window.ET = window.ET || {});

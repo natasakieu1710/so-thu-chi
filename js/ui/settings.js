@@ -318,6 +318,7 @@
         h('p', { class: 'confirm-msg' }, ['File chứa ', h('strong', { testid: 'import-tx-count' }, String(r.data.transactions.length)), ' giao dịch, ',
           h('strong', null, String(r.data.sources.length)), ' nguồn tiền, ', h('strong', null, String(r.data.batches.length)), ' đợt hàng',
           meta.exportedAt ? ' (xuất ngày ' + dates.formatDateTime(meta.exportedAt) + ')' : '', '.']),
+        r.movedBatches.length ? h('p', { class: 'confirm-msg', testid: 'import-moved' }, app.movedMessage(r.movedBatches) + '.') : null,
         h('p', { class: 'confirm-msg' }, ['Dữ liệu trên máy này (', String(cur.transactions.length), ' giao dịch) sẽ bị ', h('strong', null, 'thay thế hoàn toàn'), '.'])
       ]);
       dom.confirmDialog({ title: 'Khôi phục dữ liệu', message: summary, okLabel: 'Thay thế', danger: true, testid: 'confirm-import',
@@ -380,7 +381,7 @@
     return h('div', { class: 'stack' }, [
       C.sectionCard(null, [h('ul', { class: 'set-list' }, [
         link('sources', 'Nguồn tiền & thẻ', 'Số dư đầu kỳ, hạn mức, chu kỳ thẻ, tài khoản trả', 'set-sources'),
-        link('templates', 'Khoản cố định', 'Tiền nhà, điện nước, internet…', 'set-templates'),
+        link('templates', 'Khoản cố định', 'Tiền nhà, điện gas, J:COM, 児童手当…', 'set-templates'),
         link('categories', 'Danh mục', 'Thêm, sửa, ẩn danh mục', 'set-categories')
       ])]),
       businessCard(app),

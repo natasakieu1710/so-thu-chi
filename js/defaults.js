@@ -36,9 +36,9 @@
     ['cat-f-child-allowance', 'income', 'family', null, '児童手当', '👶', '#0F766E'],
     ['cat-f-refund', 'income', 'family', null, 'Hoàn tiền', '↩️', '#0369A1', true],
     ['cat-f-other-inc', 'income', 'family', null, 'Khác', '💰', '#57534E', true],
-    ['cat-vn-purchase', 'expense', 'business', 'vn', 'Mua hàng', '🛍️', '#BE185D'],
+    ['cat-vn-purchase', 'expense', 'business', 'vn', 'Mua hàng', '🛍️', '#BE185D', true],
     ['cat-vn-ship-jp', 'expense', 'business', 'vn', 'Ship trong Nhật', '🚚', '#0369A1'],
-    ['cat-vn-ship-vn', 'expense', 'business', 'vn', 'Gửi hàng về VN', '✈️', '#1D4ED8'],
+    ['cat-vn-ship-vn', 'expense', 'business', 'vn', 'Gửi hàng về VN', '✈️', '#1D4ED8', true],
     ['cat-vn-packing', 'expense', 'business', 'vn', 'Đóng gói', '📦', '#A16207'],
     ['cat-vn-other', 'expense', 'business', 'vn', 'Phí khác', '🧾', '#57534E', true],
     ['cat-pk-buy', 'expense', 'business', 'pokemon', 'Mua', '🎴', '#B45309', true],
@@ -50,9 +50,19 @@
 
   // [id, name, kind, cardGroupId, isSavings]
   var SOURCES = [
-    ['src-cash', 'Tiền mặt', 'cash', null, false]
+    ['src-yucho-h', 'Yucho (chồng)', 'bank', null, false],
+    ['src-yucho-w', 'Yucho (vợ)', 'bank', null, true],
+    ['src-smbc', 'SMBC', 'bank', null, false],
+    ['src-cash', 'Tiền mặt', 'cash', null, false],
+    ['src-paypay', 'PayPay', 'ewallet', null, false],
+    ['src-rakuten-main', 'Rakuten chính', 'card', 'grp-rakuten', false],
+    ['src-rakuten-sub1', 'Rakuten phụ 1', 'card', 'grp-rakuten', false],
+    ['src-rakuten-sub2', 'Rakuten phụ 2', 'card', 'grp-rakuten', false],
+    ['src-saison', 'Saison', 'card', 'grp-saison', false],
+    ['src-amazon', 'Amazon Mastercard', 'card', 'grp-amazon', false],
+    ['src-viewsuica', 'View Suica', 'card', 'grp-viewsuica', false]
   ];
-  var PRIMARY = {};
+  var PRIMARY = { 'grp-rakuten': 'src-rakuten-main', 'grp-saison': 'src-saison', 'grp-amazon': 'src-amazon', 'grp-viewsuica': 'src-viewsuica' };
 
   function defaultSettings() {
     return { currency: 'JPY', setupCompletedAt: null, lastUsedSourceId: null, lastUsedPayer: null, lastExchangeRate: null,
@@ -67,7 +77,16 @@
     });
   }
 
-  function defaultCardGroups(today) { return []; }
+  function defaultCardGroups(today) {
+    return ['rakuten', 'saison', 'amazon', 'viewsuica'].map(function (k) {
+      var g = B[k];
+      return { id: g.id, name: g.name, limit: g.limit, closingDay: g.closingDay, specialClosingDay: g.specialClosingDay,
+        specialClosingLabel: g.specialClosingLabel, paymentDay: g.paymentDay, paymentSourceId: 'src-yucho-h',
+        primaryCardId: PRIMARY[g.id],
+        opening: { asOf: today, nextDueDate: null, nextDueAmount: 0, used: 0, available: g.limit },
+        lastReconciliation: null };
+    });
+  }
 
   function defaultCategories(now) {
     var order = {};
@@ -85,7 +104,24 @@
       amount: amount, priceChange: priceChange || null, note: note || '', isActive: true };
   }
 
-  function defaultTemplates(month) { return []; }
+  function defaultTemplates(month) {
+    return [
+      tpl('tpl-salary', 'Lương', 'income', 'cat-f-salary', 'src-yucho-h', 'monthly', month, 20, false, 'variable', null),
+      tpl('tpl-rent', 'Tiền nhà', 'expense', 'cat-f-housing', 'src-yucho-h', 'monthly', month, 25, false, 'fixed', 70000),
+      tpl('tpl-utilities', 'Điện + gas', 'expense', 'cat-f-utilities', 'src-smbc', 'monthly', month, 20, false, 'variable', null,
+        'Thực tế trừ ngày 20–30, một hoá đơn chung'),
+      tpl('tpl-water', 'Nước', 'expense', 'cat-f-water', 'src-smbc', 'bimonthly', '2026-12', 1, false, 'variable', null),
+      tpl('tpl-jcom', 'J:COM NET 320M + AI Wi-Fi', 'expense', 'cat-f-telecom', 'src-rakuten-main', 'monthly', month, 5, false, 'fixed', 2618,
+        'Ngày thẻ ghi nhận do công ty thẻ quyết định — xem 楽天e-NAVI rồi sửa. Lần thu đầu gộp 2 tháng. Golden Week/Tết có thể gộp 2 tháng.',
+        { date: null, newAmount: 3718, acknowledged: false }),
+      tpl('tpl-rakuten-mobile', 'Rakuten Mobile', 'expense', 'cat-f-telecom', 'src-rakuten-main', 'monthly', month, 12, false, 'fixed', 3278,
+        'Phí tháng trước, ghi vào thẻ khoảng ngày 11–13'),
+      tpl('tpl-linemo', 'LINEMO (ベストプラン)', 'expense', 'cat-f-telecom', 'src-yucho-w', 'monthly', month, 26, true, 'fixed', 990,
+        '2,090円 nếu dùng quá 3GB'),
+      tpl('tpl-child-allowance', '児童手当', 'income', 'cat-f-child-allowance', 'src-yucho-h', 'even_months', month, 5, true, 'fixed', 30000,
+        'Sau khi nhận, ghi Chuyển sang Yucho (vợ) nếu cần')
+    ];
+  }
 
   /** Dataset lần đầu mở app (AC-01.1, AC-21.2). nowIso: ISO UTC; today: 'YYYY-MM-DD' giờ máy. */
   function emptyDataset(nowIso, today) {

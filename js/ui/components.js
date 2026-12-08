@@ -31,7 +31,8 @@
     }
     var cat = ix.categories[tx.categoryId] || { name: '—', icon: '❔', color: '#475569' };
     var pk = tx.pokemonItemId && ix.pokemonItems ? ix.pokemonItems[tx.pokemonItemId] : null;   // BR-64: nhãn "Thuộc món Pokemon"
-    var bits = [pk ? 'Thuộc món Pokemon: ' + pk.name : '', tx.store, pk && tx.note === pk.name ? '' : tx.note].filter(Boolean).join(' · ');
+    var goods = tx.categoryId === domain.VN_GOODS_CATEGORY ? (tx.productName || '(Không tên)') + ' × ' + (tx.quantity || 0) : '';   // BR-65
+    var bits = [goods, pk ? 'Thuộc món Pokemon: ' + pk.name : '', tx.store, pk && tx.note === pk.name ? '' : tx.note].filter(Boolean).join(' · ');
     return { cat: cat, title: cat.name, sub: (bits ? bits + ' · ' : '') + srcName(ix, tx.sourceId) };
   }
 

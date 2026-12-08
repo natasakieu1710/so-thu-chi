@@ -56,6 +56,9 @@
      */
     function addTransaction(input, o) {
       o = o || {};
+      // BR-15 (v2.4): form không gán đợt; chỉ "Ghi món mới vào đợt này" (o.batchId) đặt đợt
+      input = Object.assign({}, input, { batchId: o.batchId || null });
+      if (o.batchId && !find(data.batches, o.batchId)) return fail('Đợt không còn tồn tại.');
       var v = domain.validateTransaction(input, data, { now: nowFn(), holidays: hol() });
       if (!v.ok) return v;
       var ts = nowIso();
@@ -74,7 +77,7 @@
     function updateTransaction(id, input) {
       var old = getTransaction(id);
       if (!old) return fail('Giao dịch không còn tồn tại (có thể đã bị xoá ở tab khác).');
-      var inp = Object.assign({}, input, { occurrenceId: old.occurrenceId });
+      var inp = Object.assign({}, input, { occurrenceId: old.occurrenceId, batchId: old.batchId });   // đổi đợt chỉ ở màn Hàng VN
       if (old.billPayment) inp = Object.assign(inp, { type: 'transfer', toSourceId: old.toSourceId, billPayment: old.billPayment });
       // BR-64: giao dịch liên kết món Pokemon sửa được số tiền/ngày/nguồn/ghi chú; không đổi loại/sổ/mảng/danh mục
       if (old.pokemonItemId) inp = Object.assign(inp, { type: old.type, categoryId: old.categoryId,
@@ -82,6 +85,7 @@
       var v = domain.validateTransaction(inp, data, { now: nowFn(), original: old, holidays: hol() });
       if (!v.ok) return v;
       var tx = Object.assign({}, old, v.value, { id: old.id, createdAt: old.createdAt, updatedAt: nowIso() });
+      if (!domain.isPendingVn(Object.assign({}, tx, { batchId: null }))) tx.batchId = null;   // rời Hàng VN → bỏ đợt
       // BR-25: dueDate chỉ đổi khi chính giao dịch đổi ngày/thẻ/cờ; giữ snapshot nếu không đổi các trường đó.
       if (old.dueDate && tx.dueDate && old.date === tx.date && old.sourceId === tx.sourceId && old.rakutenMarket === tx.rakutenMarket && old.type === tx.type) tx.dueDate = old.dueDate;
       var changes = { transactions: replaceIn(data.transactions, tx), settings: rememberSettings(tx) };
@@ -379,37 +383,78 @@
       return done(commit({ categories: data.categories.filter(function (c) { return c.id !== id; }) }, 'cat-delete'));
     }
 
-    // ---------- Đợt hàng VN ----------
-    function addBatch(input) {
-      var ne = domain.validateBatchName(input.name, data.batches, null);
-      var e = {};
-      if (ne) e.name = ne;
-      if (input.shipDate) { var de = dates.validatePlanDate(input.shipDate); if (de) e.shipDate = de; }
-      var note = domain.cleanText(input.note);
-      if (domain.textLength(note) > 200) e.note = 'Ghi chú tối đa 200 ký tự';
+    // ---------- Hàng VN: hàng chờ gửi, gửi hàng, đợt (v2.4: US-16, BR-15, BR-55) ----------
+    function batchFields(input, selfId, e) {
+      var out = {};
+      if (input.name !== undefined) { var ne = domain.validateBatchName(input.name, data.batches, selfId); if (ne) e.name = ne; else out.name = domain.cleanName(input.name); }
+      if (input.shipDate !== undefined) { var de = dates.validateTxDate(input.shipDate, { now: nowFn(), allowFuture: false }); if (de) e.shipDate = de; else out.shipDate = input.shipDate; }
+      if (input.note !== undefined) { var n = domain.cleanText(input.note); if (domain.textLength(n) > 200) e.note = 'Ghi chú tối đa 200 ký tự'; else out.note = n; }
+      return out;
+    }
+    /** Tên đợt mặc định "Đợt dd/MM/yyyy", trùng thì thêm " (2)", " (3)"… (AC-16.4). */
+    function defaultBatchName(shipDate, selfId) {
+      var base = 'Đợt ' + dates.formatDate(shipDate), name = base, i = 2;
+      while (domain.validateBatchName(name, data.batches, selfId)) name = base + ' (' + i++ + ')';
+      return name;
+    }
+    function pendingIds(ids) {
+      var bad = (ids || []).filter(function (id) { var t = getTransaction(id); return !t || !domain.isPendingVn(t); });
+      return bad.length ? null : ids;
+    }
+    /**
+     * "Gửi hàng" (AC-16.4): nguyên tử — tạo đợt Đã gửi, gán đợt cho các dòng đã tick, tạo Chi "Gửi hàng về VN" nếu có phí.
+     * input {transactionIds, shipDate, name, note, fee, feeSourceId, payer}
+     */
+    function shipGoods(input) {
+      var e = {}, ids = input.transactionIds || [];
+      if (!ids.length) e._ = 'Chọn ít nhất một món để gửi';
+      else if (!pendingIds(ids)) e._ = 'Có món không còn ở Hàng chờ gửi, hãy mở lại màn Gửi hàng.';
+      var f = batchFields({ name: input.name, shipDate: input.shipDate, note: input.note || '' }, null, e);
+      var ts = nowIso(), b = { id: uuid(), name: f.name, shipDate: f.shipDate, status: 'shipped', closing: null, note: f.note || '', createdAt: ts, updatedAt: ts };
+      var feeTx = null, hasFee = input.fee != null && String(input.fee).trim() !== '';
+      if (hasFee && !e.shipDate) {
+        var v = domain.validateTransaction({ type: 'expense', amount: input.fee, date: input.shipDate, sourceId: input.feeSourceId, categoryId: 'cat-vn-ship-vn',
+          book: 'business', segment: 'vn', payer: input.payer || pkPayer(input.feeSourceId), batchId: b.id, store: '', note: '' },
+          Object.assign({}, data, { batches: data.batches.concat([b]) }), { now: nowFn(), holidays: hol() });
+        if (!v.ok) { if (v.errors.amount) e.fee = v.errors.amount; if (v.errors.sourceId) e.feeSourceId = v.errors.sourceId; if (v.errors.payer) e.payer = v.errors.payer; if (!e.fee && !e.feeSourceId && !e.payer) e._ = v.errors[Object.keys(v.errors)[0]]; }
+        else feeTx = Object.assign({ id: uuid() }, v.value, { occurrenceId: null, billPayment: null, createdAt: ts, updatedAt: ts });
+      }
       if (Object.keys(e).length) return { ok: false, errors: e };
+      var set = Object.create(null); ids.forEach(function (id) { set[id] = 1; });
+      var txs = data.transactions.map(function (t) { return set[t.id] ? Object.assign({}, t, { batchId: b.id, updatedAt: ts }) : t; });
+      if (feeTx) txs = txs.concat([feeTx]);
+      var changes = { batches: data.batches.concat([b]), transactions: txs };
+      if (feeTx) changes.settings = rememberSettings(feeTx);
+      return done(commit(changes, 'batch-ship'), b);
+    }
+    /** AC-16.6: thêm các dòng chờ gửi vào đợt (Đã gửi hoặc Đã chốt — UI cảnh báo AC-16.8). */
+    function addToBatch(batchId, ids) {
+      if (!find(data.batches, batchId)) return fail('Đợt không còn tồn tại.');
+      if (!ids || !ids.length) return fail('Chọn ít nhất một món');
+      if (!pendingIds(ids)) return fail('Có món không còn ở Hàng chờ gửi.');
+      var set = Object.create(null), ts = nowIso(); ids.forEach(function (id) { set[id] = 1; });
+      return done(commit({ transactions: data.transactions.map(function (t) { return set[t.id] ? Object.assign({}, t, { batchId: batchId, updatedAt: ts }) : t; }) }, 'batch-items'));
+    }
+    /** AC-16.7: gỡ dòng khỏi đợt → về Hàng chờ gửi (không xoá giao dịch). */
+    function removeFromBatch(txId) {
+      var t = getTransaction(txId);
+      if (!t || !t.batchId) return fail('Giao dịch không thuộc đợt nào.');
+      return done(commit({ transactions: replaceIn(data.transactions, Object.assign({}, t, { batchId: null, updatedAt: nowIso() })) }, 'batch-items'));
+    }
+    /** AC-16.9: huỷ đợt Đã gửi — mọi giao dịch về chờ gửi, xoá đợt (nguyên tử). */
+    function cancelBatch(id) {
+      var old = find(data.batches, id); if (!old) return fail('Đợt không còn tồn tại.');
+      if (old.status !== 'shipped') return fail('Chỉ huỷ được đợt Đã gửi; đợt Đã chốt phải Mở lại trước.');
       var ts = nowIso();
-      var b = { id: uuid(), name: domain.cleanName(input.name), shipDate: input.shipDate || null, status: 'collecting', closing: null, note: note, createdAt: ts, updatedAt: ts };
-      return done(commit({ batches: data.batches.concat([b]) }, 'batch-add'), b);
+      return done(commit({ batches: data.batches.filter(function (b) { return b.id !== id; }),
+        transactions: data.transactions.map(function (t) { return t.batchId === id ? Object.assign({}, t, { batchId: null, updatedAt: ts }) : t; }) }, 'batch-cancel'), old);
     }
     function updateBatch(id, input) {
       var old = find(data.batches, id); if (!old) return fail('Đợt không còn tồn tại.');
-      var e = {}, b = Object.assign({}, old, { updatedAt: nowIso() });
-      if (input.name !== undefined) { var ne = domain.validateBatchName(input.name, data.batches, id); if (ne) e.name = ne; else b.name = domain.cleanName(input.name); }
-      if (input.shipDate !== undefined) {
-        if (!input.shipDate) { if (old.status !== 'collecting') e.shipDate = 'Vui lòng chọn ngày gửi'; else b.shipDate = null; }
-        else { var de = dates.validatePlanDate(input.shipDate); if (de) e.shipDate = de; else b.shipDate = input.shipDate; }
-      }
-      if (input.note !== undefined) { var n = domain.cleanText(input.note); if (domain.textLength(n) > 200) e.note = 'Ghi chú tối đa 200 ký tự'; else b.note = n; }
+      var e = {}, f = batchFields(input, id, e);
       if (Object.keys(e).length) return { ok: false, errors: e };
+      var b = Object.assign({}, old, f, { updatedAt: nowIso() });
       return done(commit({ batches: replaceIn(data.batches, b) }, 'batch-update'), b);
-    }
-    /** Đang gom → Đã gửi (AC-16.3). */
-    function shipBatch(id, shipDate) {
-      var old = find(data.batches, id); if (!old) return fail('Đợt không còn tồn tại.');
-      if (old.status !== 'collecting') return fail('Chỉ đợt Đang gom mới chuyển sang Đã gửi.');
-      var de = dates.validateTxDate(shipDate, { now: nowFn() }); if (de) return fail(de, 'shipDate');
-      return done(commit({ batches: replaceIn(data.batches, Object.assign({}, old, { status: 'shipped', shipDate: shipDate, updatedAt: nowIso() })) }, 'batch-update'));
     }
     /** Đã gửi → Đã chốt (AC-17.1…17.3). */
     function closeBatch(id, input) {
@@ -642,7 +687,7 @@
       updateCardGroup: updateCardGroup, recalcCount: recalcCount, recalcDueDates: recalcDueDates, reconcile: reconcile, applySetup: applySetup,
       countByCategory: countByCategory, categoryInUse: categoryInUse, addCategory: addCategory, updateCategory: updateCategory,
       setCategoryHidden: setCategoryHidden, deleteCategory: deleteCategory,
-      addBatch: addBatch, updateBatch: updateBatch, shipBatch: shipBatch, closeBatch: closeBatch, reopenBatch: reopenBatch, deleteBatch: deleteBatch,
+      shipGoods: shipGoods, defaultBatchName: defaultBatchName, addToBatch: addToBatch, removeFromBatch: removeFromBatch, cancelBatch: cancelBatch, updateBatch: updateBatch, closeBatch: closeBatch, reopenBatch: reopenBatch, deleteBatch: deleteBatch,
       exportBackup: exportBackup, replaceAll: replaceAll, resetAll: resetAll, setSetting: setSetting, reloadFrom: reloadFrom
     };
   }

@@ -446,3 +446,14 @@ button.report-card:hover { background: var(--color-surface-2); }
 button.report-card .muted { font-size: 14px; }
 .bal-hidden > summary { justify-content: space-between; gap: 8px; color: var(--color-text-muted); }
 fieldset.locked { border: 0; padding: 0; margin: 0; min-width: 0; opacity: .75; }
+
+/* v2.4 Hàng VN: danh sách tick Gửi hàng, dòng có nút "Gỡ khỏi đợt" */
+.check-list { list-style: none; margin: 0; padding: 0; }
+.check-row + .check-row { border-top: 1px solid var(--color-border); }
+.check-line { font-weight: 400; padding: 6px 0; align-items: flex-start; }
+.check-line .grow { min-width: 0; overflow-wrap: anywhere; }
+.check-line input { margin-top: 4px; width: 20px; height: 20px; flex: none; }
+.tx-item-action { display: flex; align-items: center; gap: 4px; }
+.tx-item-action > .tx { flex: 1; min-width: 0; }
+.summary-table .num { white-space: nowrap; }
+.input-qty { max-width: 8em; }

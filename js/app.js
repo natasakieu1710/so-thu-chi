@@ -3,7 +3,7 @@
   'use strict';
   var h = ET.dom.h, dom = ET.dom, dates = ET.dates;
 
-  ET.APP_VERSION = '2.1.0-dev';
+  ET.APP_VERSION = '2.2.0-dev';
 
   var ROUTES = {
     home: { title: 'Trang chủ', month: false, fab: true, render: function (app) { return ET.views.home(app); } },
@@ -17,10 +17,15 @@
     var storage = ET.storage.createStorage();
     var loaded = storage.load();
     if (loaded.status === 'corrupt') { renderCorrupt(storage, loaded); return; }
-    start(storage, loaded.status === 'ok' ? loaded.data : null);
+    start(storage, loaded.status === 'ok' ? loaded.data : null, loaded.movedBatches);
   }
 
-  function start(storage, data) {
+  /** BR-67: câu thông báo chuyển đợt Đang gom (dùng khi mở app và trong tóm tắt nhập file). */
+  function movedMessage(names) {
+    return 'Đã chuyển ' + names.length + ' đợt Đang gom (' + names.join(', ') + ') về Hàng chờ gửi';
+  }
+
+  function start(storage, data, movedBatches) {
     var firstRun = !data;
     var repo = ET.repository.createRepository(storage, data);
     var app = {
@@ -31,8 +36,10 @@
       go: function (route) { if (location.hash !== '#/' + route) location.hash = '#/' + route; else render(); },
       openAdd: function (type) {
         if (app.state.route === 'business' && app.state.businessTab === 'pokemon' && !type) { ET.pokemonUI.openItemForm(app, null); return; }   // V1.1: + ở tab Pokemon = thêm món
+        if (app.state.route === 'business' && !type) { ET.business.openGoods(app); return; }   // AC-02.4 v2.5: + ở tab Hàng VN = Thêm hàng
         ET.txForm.open(app, null, { type: type });
       },
+      movedMessage: movedMessage,
       openEdit: function (id) { ET.txForm.open(app, id); },
       clearFilters: function (silent) { app.state.filters = ET.views.emptyFilters(); app.state.txLimit = 0; if (!silent) render(); },
       showFiltered: function (partial) { app.state.filters = Object.assign(ET.views.emptyFilters(), partial); app.state.txLimit = 0; app.go('history'); },
@@ -103,6 +110,7 @@
     if (!storage.isPersistent()) dom.toast('Trình duyệt đang chặn lưu trữ — dữ liệu sẽ mất khi đóng trang.', 'error');
     lastRoute = parseRoute();
     render();
+    if (movedBatches && movedBatches.length) dom.toast(movedMessage(movedBatches));
     if (firstRun) ET.setup.open(app);                        // AC-01.1
   }
 

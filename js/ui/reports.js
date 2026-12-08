@@ -179,6 +179,13 @@
     function yearSum(m) { return Object.keys(m).filter(function (k) { return k.slice(0, 4) === year; }).reduce(function (a, k) { return a + m[k]; }, 0); }
     var vnYear = yearSum(vnByMonth), pkYear = yearSum(pkByMonth);
     var hasPk = (data.pokemonItems || []).length > 0;
+    // AC-17.4 (v2.4): Hàng chờ gửi (mọi tháng) + Đã gửi, chưa chốt
+    var pend = ledger.pendingGoods(data), shipped = ledger.batchStats(data).filter(function (s) { return s.batch.status === 'shipped'; });
+    var openCard = C.sectionCard('Hàng VN — chưa chốt', [h('ul', { class: 'rlist', testid: 't7-vn-open' }, [
+      h('li', null, h('button', { type: 'button', class: 'link', testid: 't7-pending', onclick: function () { ET.business.openPending(app); } },
+        'Hàng chờ gửi: ' + pend.items.length + ' dòng · ' + money.formatYen(pend.summary.total))),
+      h('li', { testid: 't7-shipped' }, 'Đã gửi, chưa chốt: ' + shipped.length + ' đợt · ' + money.formatYen(shipped.reduce(function (a, s) { return a + s.cost; }, 0)))])]);
+    if (!stats.length && !hasPk && (pend.items.length || shipped.length)) return h('div', { class: 'stack' }, [openCard]);
     if (!stats.length && !hasPk) return C.emptyState('📦', 'Chưa có đợt hàng VN nào đã chốt và chưa có món Pokemon.', [h('button', { type: 'button', class: 'btn', onclick: function () { app.go('business'); } }, 'Mở Kinh doanh')], 'empty-t7');
     function monthTable(m, testid) {
       var keys = Object.keys(m).sort().reverse();
@@ -190,6 +197,7 @@
       h('div', { class: 'card report-total' }, [h('span', null, 'Tổng lãi kinh doanh năm ' + year), C.yenEl(vnYear + pkYear, 'strong', 't7-total-year', true),
         h('span', { class: 'muted small' }, ['Hàng VN ', C.yenEl(vnYear, '', 't7-year', true), ' · Pokemon ', C.yenEl(pkYear, '', 't7-pk-year', true)])]),
       C.sectionCard('Hàng VN — theo tháng chốt', [monthTable(vnByMonth, 't7-months')]),
+      openCard,
       stats.length ? C.sectionCard('Hàng VN — theo đợt', [h('div', { class: 'table-wrap' }, h('table', { class: 'rtable', testid: 't7-batches' }, [
         h('thead', null, h('tr', null, ['Đợt', 'Ngày chốt', 'Chi phía Nhật', 'Lãi'].map(function (x) { return h('th', null, x); }))),
         h('tbody', null, stats.map(function (s) {

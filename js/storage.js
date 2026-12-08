@@ -10,13 +10,14 @@
   var LEGACY_KEY = 'expense-tracker:v1';
   var MAX_FILE_BYTES = 10 * 1024 * 1024;
 
-  /** Chuỗi JSON -> validate (BR-60) -> chuẩn hoá. @returns {{ok:true, data}|{ok:false, errors:string[]}} */
+  /** Chuỗi JSON -> chuyển bản cũ (BR-67) -> validate (BR-60) -> chuẩn hoá. @returns {{ok:true, data, movedBatches}|{ok:false, errors:string[]}} */
   function parseDataset(text) {
     var obj;
     try { obj = JSON.parse(text); } catch (e) { return { ok: false, errors: ['File không phải JSON hợp lệ'] }; }
-    var errs = domain.validateDataset(obj);
+    var m = domain.migrateDataset(obj);
+    var errs = domain.validateDataset(m.data);
     if (errs.length) return { ok: false, errors: errs };
-    return { ok: true, data: domain.normalizeDataset(obj) };
+    return { ok: true, data: domain.normalizeDataset(m.data), movedBatches: m.movedBatches };
   }
 
   function memoryBackend() {
@@ -44,7 +45,11 @@
       if (raw == null) return { status: 'empty' };
       var r = parseDataset(raw);
       if (!r.ok) return { status: 'corrupt', raw: raw, errors: r.errors };
-      return { status: 'ok', data: r.data };
+      if (r.movedBatches.length) {                                  // BR-67: ghi lại dữ liệu đã chuyển (nguyên tử), báo một lần
+        var w = save(r.data);
+        if (!w.ok) return { status: 'corrupt', raw: raw, errors: [w.error] };
+      }
+      return { status: 'ok', data: r.data, movedBatches: r.movedBatches };
     }
 
     function save(data) {

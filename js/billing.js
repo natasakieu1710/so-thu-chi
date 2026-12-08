@@ -7,11 +7,11 @@
   var dates = ET.dates, calendar = ET.calendar;
 
   var DEFAULT_GROUPS = {
-    rakuten: { id: 'grp-rakuten', name: 'Rakuten', limit: 100000, closingDay: 'end', specialClosingDay: 25,
+    rakuten: { id: 'grp-rakuten', name: 'Rakuten', limit: 1000000, closingDay: 'end', specialClosingDay: 25,
       specialClosingLabel: '楽天市場/楽天ペイ/楽天トラベル', paymentDay: 27 },
-    saison: { id: 'grp-saison', name: 'Saison', limit: 100000, closingDay: 10, specialClosingDay: null, specialClosingLabel: null, paymentDay: 4 },
-    amazon: { id: 'grp-amazon', name: 'Amazon Mastercard', limit: 100000, closingDay: 'end', specialClosingDay: null, specialClosingLabel: null, paymentDay: 26 },
-    viewsuica: { id: 'grp-viewsuica', name: 'View Suica', limit: 100000, closingDay: 5, specialClosingDay: null, specialClosingLabel: null, paymentDay: 4 }
+    saison: { id: 'grp-saison', name: 'Saison', limit: 300000, closingDay: 10, specialClosingDay: null, specialClosingLabel: null, paymentDay: 4 },
+    amazon: { id: 'grp-amazon', name: 'Amazon Mastercard', limit: 500000, closingDay: 'end', specialClosingDay: null, specialClosingLabel: null, paymentDay: 26 },
+    viewsuica: { id: 'grp-viewsuica', name: 'View Suica', limit: 600000, closingDay: 5, specialClosingDay: null, specialClosingLabel: null, paymentDay: 4 }
   };
 
   function normDay(d) { return d === 'EOM' || d === 'end' ? 'end' : Number(d); }

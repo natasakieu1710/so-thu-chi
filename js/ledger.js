@@ -213,11 +213,43 @@
     return Math.floor((2 * a + rc) / (2 * rc));
   }
 
+  /**
+   * Bảng thống kê (BR-66): gộp dòng hàng theo khoá tên (BR-62), tên hiển thị = dòng createdAt sớm nhất.
+   * @returns {products:[{name, quantity, amount}] (theo tên), goods:{lines, quantity, amount}, costs:[{categoryId, amount}], total}
+   */
+  function goodsSummary(txs) {
+    var byKey = Object.create(null), products = [], costs = Object.create(null), costList = [];
+    var goods = { lines: 0, quantity: 0, amount: 0 }, total = 0;
+    txs.slice().sort(function (a, b) { return a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : (a.id < b.id ? -1 : 1); }).forEach(function (t) {
+      if (t.type !== 'expense') return;
+      total += t.amount;
+      if (t.categoryId === domain.VN_GOODS_CATEGORY) {
+        var k = domain.productKey(t.productName), p = byKey[k];
+        if (!p) { p = byKey[k] = { name: t.productName ? domain.cleanName(t.productName) : '(Không tên)', quantity: 0, amount: 0 }; products.push(p); }
+        p.quantity += t.quantity || 0; p.amount += t.amount;
+        goods.lines++; goods.quantity += t.quantity || 0; goods.amount += t.amount;
+      } else {
+        if (!costs[t.categoryId]) { costs[t.categoryId] = { categoryId: t.categoryId, amount: 0 }; costList.push(costs[t.categoryId]); }
+        costs[t.categoryId].amount += t.amount;
+      }
+    });
+    products.sort(function (a, b) { return a.name.localeCompare(b.name, 'vi'); });
+    return { products: products, goods: goods, costs: costList, total: total };
+  }
+  /** Hàng chờ gửi (AC-16.3): mọi tháng, không phụ thuộc mốc đầu kỳ, sắp theo BR-07. */
+  function pendingGoods(data) {
+    var list = domain.sortTransactions(data.transactions.filter(domain.isPendingVn));
+    return { items: list, summary: goodsSummary(list) };
+  }
+  function batchTransactions(data, batchId) { return domain.sortTransactions(data.transactions.filter(function (t) { return t.batchId === batchId; })); }
+
   function batchStats(data) {
     return data.batches.map(function (b) {
       var c = batchCost(data, b.id);
       return { batch: b, cost: c.cost, count: c.count, profit: b.status === 'closed' && b.closing ? batchProfit(b.closing, c.cost) : null };
-    }).sort(function (a, b) { return a.batch.createdAt < b.batch.createdAt ? 1 : -1; });
+    }).sort(function (a, b) {                                    // AC-16.1: ngày gửi mới nhất trên
+      return a.batch.shipDate !== b.batch.shipDate ? (a.batch.shipDate < b.batch.shipDate ? 1 : -1) : (a.batch.createdAt < b.batch.createdAt ? 1 : -1);
+    });
   }
 
   /** Lãi kinh doanh theo tháng chốt (BR-45). */
@@ -239,6 +271,6 @@
     isRefund: isRefund, accountBalance: accountBalance, accountBalances: accountBalances, billKey: billKey, bills: bills,
     paidBillKeys: paidBillKeys, paymentForTx: paymentForTx, groupUsage: groupUsage, allUsage: allUsage, overLimitBy: overLimitBy, heldOverBy: heldOverBy,
     monthSummary: monthSummary, expenseByCategory: expenseByCategory, expenseBySource: expenseBySource, monthlyTotals: monthlyTotals,
-    batchCost: batchCost, batchProfit: batchProfit, batchRevenueYen: batchRevenueYen, batchStats: batchStats, businessProfitByMonth: businessProfitByMonth
+    batchCost: batchCost, batchProfit: batchProfit, batchRevenueYen: batchRevenueYen, batchStats: batchStats, goodsSummary: goodsSummary, pendingGoods: pendingGoods, batchTransactions: batchTransactions, businessProfitByMonth: businessProfitByMonth
   };
 })(window.ET = window.ET || {});
